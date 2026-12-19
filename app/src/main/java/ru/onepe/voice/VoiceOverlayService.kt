@@ -68,9 +68,10 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         }
 
         voiceClient = VoiceClient(DeviceIdentity.collect(prefs), audioEngine, this)
+        isRunning = true
         showPill()
         audioEngine.start()
-        voiceClient.connect(prefs.serverUrl)
+        voiceClient.connect(VoicePrefs.SERVER_URL)
         UpdateChecker.checkAsync(this, notifyIfFound = true)
     }
 
@@ -83,6 +84,7 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     }
 
     override fun onDestroy() {
+        isRunning = false
         removeGroupPanel()
         pillView?.let { runCatching { windowManager.removeView(it) } }
         pillView = null
@@ -392,6 +394,8 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     }
 
     companion object {
+        @Volatile
+        var isRunning: Boolean = false
         private const val CHANNEL_ID = "onepe_voice_channel"
         private const val NOTIF_ID = 1042
         const val ACTION_STOP = "ru.onepe.voice.STOP"

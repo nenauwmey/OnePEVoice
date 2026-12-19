@@ -6,10 +6,6 @@ import java.util.UUID
 class VoicePrefs(context: Context) {
     private val prefs = context.getSharedPreferences("onepe_voice", Context.MODE_PRIVATE)
 
-    var serverUrl: String
-        get() = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
-        set(value) = prefs.edit().putString(KEY_SERVER_URL, value.trim()).apply()
-
     var muted: Boolean
         get() = prefs.getBoolean(KEY_MUTED, false)
         set(value) = prefs.edit().putBoolean(KEY_MUTED, value).apply()
@@ -36,8 +32,7 @@ class VoicePrefs(context: Context) {
         }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "wss://voice.onepe.fun/ws"
-        private const val KEY_SERVER_URL = "server_url"
+        const val SERVER_URL = "wss://voice.onepe.fun/ws"
         private const val KEY_MUTED = "muted"
         private const val KEY_DEAFENED = "deafened"
         private const val KEY_OVERLAY_X = "overlay_x"

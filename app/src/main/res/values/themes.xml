@@ -1,6 +1,6 @@
 <resources>
     <style name="Theme.OnePEVoice" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorPrimary">@color/accent_amber</item>
         <item name="colorSecondary">@color/accent_green</item>
         <item name="android:windowBackground">@color/bg_dark</item>
         <item name="android:statusBarColor">@color/bg_dark</item>
