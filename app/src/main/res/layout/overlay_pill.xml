@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_pill"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="6dp">
+
+    <LinearLayout
+        android:id="@+id/viewDragHandle"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="6dp">
+
+        <View
+            android:id="@+id/viewStatusDot"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:background="@drawable/bg_dot" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/btnMic"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:background="@drawable/bg_circle_neutral"
+        android:contentDescription="Микрофон"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_mic_on" />
+
+    <ImageButton
+        android:id="@+id/btnDeafen"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_circle_neutral"
+        android:contentDescription="Звук"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_sound_on" />
+
+    <ImageButton
+        android:id="@+id/btnGroup"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_circle_neutral"
+        android:contentDescription="Группы"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_group" />
+</LinearLayout>

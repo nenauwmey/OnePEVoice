@@ -1,0 +1,3 @@
+-keep class ru.onepe.voice.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
