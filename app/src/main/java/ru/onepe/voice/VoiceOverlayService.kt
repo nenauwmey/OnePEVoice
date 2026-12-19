@@ -45,6 +45,7 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     private var matchedLabel: String = "Ожидание входа..."
     private var lastGroups: List<GroupInfo> = emptyList()
     private var isSpeaking = false
+    private var mutedBeforeDeafen = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -123,21 +124,32 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         btnGroup = view.findViewById(R.id.btnGroup)
 
         btnMic?.setOnClickListener {
-            val next = !audioEngine.muted
-            audioEngine.muted = next
-            prefs.muted = next
+            if (audioEngine.deafened) {
+                audioEngine.deafened = false
+                prefs.deafened = false
+                audioEngine.muted = false
+                prefs.muted = false
+            } else {
+                val next = !audioEngine.muted
+                audioEngine.muted = next
+                prefs.muted = next
+            }
             voiceClient.sendState(audioEngine.muted, audioEngine.deafened)
             refreshButtons()
         }
 
         btnDeafen?.setOnClickListener {
             val next = !audioEngine.deafened
-            audioEngine.deafened = next
-            prefs.deafened = next
             if (next) {
+                mutedBeforeDeafen = audioEngine.muted
+                audioEngine.deafened = true
                 audioEngine.muted = true
-                prefs.muted = true
+            } else {
+                audioEngine.deafened = false
+                audioEngine.muted = mutedBeforeDeafen
             }
+            prefs.deafened = audioEngine.deafened
+            prefs.muted = audioEngine.muted
             voiceClient.sendState(audioEngine.muted, audioEngine.deafened)
             refreshButtons()
         }
