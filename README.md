@@ -9,6 +9,9 @@
   <a href="https://t.me/onepeoff">
     <img src="https://img.shields.io/badge/Telegram-onepeoff-38bdf8?style=for-the-badge&logo=telegram" alt="Telegram">
   </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-f59e0b?style=for-the-badge" alt="GPL-3.0">
+  </a>
 </p>
 
 <p align="center">
