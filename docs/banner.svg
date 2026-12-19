@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="60%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="50%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="220" rx="18" fill="url(#bg)"/>
+  <rect x="0" y="0" width="960" height="4" rx="2" fill="url(#bar)"/>
+  <g transform="translate(56, 62)">
+    <rect x="0" y="0" width="96" height="96" rx="24" fill="#0b1220" stroke="#f97316" stroke-width="2.5"/>
+    <path d="M48 24c-6.6 0-12 5.4-12 12v14c0 6.6 5.4 12 12 12s12-5.4 12-12V36c0-6.6-5.4-12-12-12zm-20 26h6c0 7.7 6.3 14 14 14s14-6.3 14-14h6c0 10.1-7.4 18.4-17 19.8V78h-6v-8.2C35.4 68.4 28 60.1 28 50z" fill="#f8fafc"/>
+  </g>
+  <text x="180" y="106" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="52" font-weight="800" fill="#f8fafc" letter-spacing="-1">OnePE Voice</text>
+  <text x="182" y="140" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" fill="#cbd5e1">Голосовой чат для Bedrock и MCPE 1.1.5</text>
+  <g transform="translate(182, 158)" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="84" height="26" rx="6" fill="#0b1220" stroke="#22c55e" stroke-width="1"/>
+    <text x="42" y="17" text-anchor="middle" fill="#4ade80">Android</text>
+    <rect x="96" y="0" width="120" height="26" rx="6" fill="#0b1220" stroke="#f97316" stroke-width="1"/>
+    <text x="156" y="17" text-anchor="middle" fill="#fb923c">Bedrock &amp; 1.1.5</text>
+    <rect x="228" y="0" width="90" height="26" rx="6" fill="#0b1220" stroke="#38bdf8" stroke-width="1"/>
+    <text x="273" y="17" text-anchor="middle" fill="#38bdf8">Группы</text>
+  </g>
+</svg>
