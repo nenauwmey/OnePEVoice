@@ -46,6 +46,8 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     private var lastGroups: List<GroupInfo> = emptyList()
     private var isSpeaking = false
     private var mutedBeforeDeafen = false
+    private var pendingPasswordGroupId: String? = null
+    private var pendingPasswordGroupName: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -238,7 +240,25 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         }
         val etName = view.findViewById<EditText>(R.id.etGroupName)
         val etPass = view.findViewById<EditText>(R.id.etGroupPassword)
-        view.findViewById<View>(R.id.btnCreateGroup).setOnClickListener {
+        val btnCreate = view.findViewById<android.widget.Button>(R.id.btnCreateGroup)
+        btnCreate.setOnClickListener {
+            val pendingId = pendingPasswordGroupId
+            if (pendingId != null) {
+                val pass = etPass.text.toString().trim()
+                if (pass.isEmpty()) {
+                    Toast.makeText(this, "Введи пароль группы", Toast.LENGTH_SHORT).show()
+                    etPass.requestFocus()
+                    return@setOnClickListener
+                }
+                voiceClient.joinGroup(pendingId, pass)
+                pendingPasswordGroupId = null
+                pendingPasswordGroupName = null
+                etPass.setText("")
+                etPass.hint = "Пароль (необязательно)"
+                btnCreate.text = "Создать группу"
+                return@setOnClickListener
+            }
+
             val name = etName.text.toString().trim()
             if (name.isEmpty()) {
                 Toast.makeText(this, "Введи название группы", Toast.LENGTH_SHORT).show()
@@ -256,6 +276,8 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     }
 
     private fun removeGroupPanel() {
+        pendingPasswordGroupId = null
+        pendingPasswordGroupName = null
         groupPanel?.let { runCatching { windowManager.removeView(it) } }
         groupPanel = null
         groupParams = null
@@ -283,6 +305,7 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         }
 
         val passInput = panel.findViewById<EditText>(R.id.etGroupPassword)
+        val btnAction = panel.findViewById<android.widget.Button>(R.id.btnCreateGroup)
         for (group in lastGroups) {
             val row = inflater.inflate(R.layout.item_group, container, false)
             val isActive = group.id == activeGroupId
@@ -292,7 +315,30 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
                 if (isActive) "${group.members} чел. · активна" else "${group.members} чел."
             row.alpha = if (isActive) 1f else 0.9f
             row.setOnClickListener {
-                voiceClient.joinGroup(group.id, passInput.text.toString())
+                if (group.hasPassword) {
+                    val typed = passInput.text.toString().trim()
+                    if (typed.isEmpty()) {
+                        pendingPasswordGroupId = group.id
+                        pendingPasswordGroupName = group.name
+                        passInput.hint = "Пароль для «${group.name}»"
+                        btnAction.text = "Войти в «${group.name}»"
+                        passInput.requestFocus()
+                        Toast.makeText(this, "Введи пароль и нажми «Войти»", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    voiceClient.joinGroup(group.id, typed)
+                    pendingPasswordGroupId = null
+                    pendingPasswordGroupName = null
+                    passInput.setText("")
+                    passInput.hint = "Пароль (необязательно)"
+                    btnAction.text = "Создать группу"
+                } else {
+                    pendingPasswordGroupId = null
+                    pendingPasswordGroupName = null
+                    passInput.hint = "Пароль (необязательно)"
+                    btnAction.text = "Создать группу"
+                    voiceClient.joinGroup(group.id, "")
+                }
             }
             container.addView(row)
         }

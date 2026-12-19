@@ -212,7 +212,7 @@ class SpatialAudioEngine(
                     noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(140.0, 950.0)
                 }
 
-                val baseThreshold = maxOf(VAD_BASE_RMS, noiseFloor * 2.2)
+                val baseThreshold = maxOf(VAD_BASE_RMS, noiseFloor * 2.4)
                 val threshold = if (isPlayingRemote) baseThreshold * ECHO_DUCK_MULTIPLIER else baseThreshold
 
                 val triggered = rms >= threshold
@@ -391,11 +391,11 @@ class SpatialAudioEngine(
     }
 
     companion object {
-        private const val MIC_GAIN = 2.6f // чистый preamp после gate: тишина остаётся тихой
-        private const val VAD_BASE_RMS = 380.0
-        private const val VAD_HANGOVER_FRAMES = 12 // ~240 мс
+        private const val MIC_GAIN = 1.65f // баланс между v1.0.4 (тихо) и v1.0.5 (эхо)
+        private const val VAD_BASE_RMS = 470.0
+        private const val VAD_HANGOVER_FRAMES = 10 // ~200 мс
         private const val ECHO_DUCK_WINDOW_MS = 180L
-        private const val ECHO_DUCK_MULTIPLIER = 2.4
+        private const val ECHO_DUCK_MULTIPLIER = 2.8
         private const val JITTER_PREROLL_FRAMES = 2 // 40 мс pre-roll
     }
 }
