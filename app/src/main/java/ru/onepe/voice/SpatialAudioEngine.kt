@@ -212,7 +212,7 @@ class SpatialAudioEngine(
                     noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(140.0, 950.0)
                 }
 
-                val baseThreshold = maxOf(VAD_BASE_RMS, noiseFloor * 2.6)
+                val baseThreshold = maxOf(VAD_BASE_RMS, noiseFloor * 2.2)
                 val threshold = if (isPlayingRemote) baseThreshold * ECHO_DUCK_MULTIPLIER else baseThreshold
 
                 val triggered = rms >= threshold
@@ -231,10 +231,10 @@ class SpatialAudioEngine(
                 val targetGain = if (active) 1.0f else 0.0f
                 if (active || gateGain > 0.02f) {
                     val outBuf = ByteBuffer.wrap(processed).order(ByteOrder.LITTLE_ENDIAN)
-                    val step = if (targetGain > gateGain) 0.4f else 0.14f
+                    val step = if (targetGain > gateGain) 0.45f else 0.14f
                     for (i in 0 until VoiceProtocol.FRAME_SAMPLES) {
                         gateGain += (targetGain - gateGain) * step
-                        val s = softLimit(samples[i] * gateGain)
+                        val s = softLimit(samples[i] * MIC_GAIN * gateGain)
                         outBuf.putShort(s.toInt().coerceIn(-32767, 32767).toShort())
                     }
                     onCapturedFrame(processed.copyOf())
@@ -391,10 +391,11 @@ class SpatialAudioEngine(
     }
 
     companion object {
-        private const val VAD_BASE_RMS = 560.0
-        private const val VAD_HANGOVER_FRAMES = 10 // ~200 мс
+        private const val MIC_GAIN = 2.6f // чистый preamp после gate: тишина остаётся тихой
+        private const val VAD_BASE_RMS = 380.0
+        private const val VAD_HANGOVER_FRAMES = 12 // ~240 мс
         private const val ECHO_DUCK_WINDOW_MS = 180L
-        private const val ECHO_DUCK_MULTIPLIER = 2.6
+        private const val ECHO_DUCK_MULTIPLIER = 2.4
         private const val JITTER_PREROLL_FRAMES = 2 // 40 мс pre-roll
     }
 }
