@@ -32,7 +32,7 @@ class VoicePrefs(context: Context) {
         }
 
     companion object {
-        const val SERVER_URL = "wss://voice.onepe.fun/ws"
+        const val SERVER_URL = "wss://onepe.fun/ws"
         private const val KEY_MUTED = "muted"
         private const val KEY_DEAFENED = "deafened"
         private const val KEY_OVERLAY_X = "overlay_x"
