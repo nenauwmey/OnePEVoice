@@ -57,6 +57,7 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         startForeground(NOTIF_ID, buildNotification("Запуск OnePE Voice..."))
 
         audioEngine = SpatialAudioEngine(
+            context = this,
             onCapturedFrame = { pcm -> voiceClient.sendAudioFrame(pcm) },
             onLocalSpeakingChanged = { speaking ->
                 isSpeaking = speaking

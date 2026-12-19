@@ -1,30 +1,38 @@
 package ru.onepe.voice
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Низколатентный аудиодвижок:
- * - захват 48 kHz mono PCM16, фреймы по 20 мс (960 сэмплов / 1920 байт);
- * - простой VAD по RMS, чтобы не гнать тишину в сеть;
- * - воспроизведение стерео AudioTrack с микшированием говорящих;
- * - 3D-затухание по дистанции и панорама L/R по yaw игрока (для группового звука — 100% без затухания).
+ * Голосовой движок с аппаратным и программным шумоподавлением:
+ * - AudioManager.MODE_IN_COMMUNICATION для реальной работы AEC/NS/AGC;
+ * - программный HPF (~110 Гц) от гула, кулеров и ударов по столу;
+ * - адаптивный шумодав (noise floor + плавный gate);
+ * - echo-ducking при воспроизведении собеседника;
+ * - мягкий лимитер против перегруза;
+ * - 3D-затухание и L/R панорама по yaw игрока (для групп — 100%).
  */
 class SpatialAudioEngine(
+    private val context: Context,
     private val onCapturedFrame: (ByteArray) -> Unit,
     private val onLocalSpeakingChanged: (Boolean) -> Unit,
 ) {
@@ -34,6 +42,7 @@ class SpatialAudioEngine(
 
     @Volatile private var maxDistance: Double = 48.0
     @Volatile private var selfPos: Vec3Yaw = Vec3Yaw(0.0, 0.0, 0.0, 0.0)
+    @Volatile private var lastRemotePlayMs: Long = 0L
     private val peerPositions = ConcurrentHashMap<Int, PeerPos>()
     private val speakerQueues = ConcurrentHashMap<Int, LinkedBlockingQueue<ServerAudioFrame>>()
 
@@ -41,6 +50,8 @@ class SpatialAudioEngine(
     private var playThread: Thread? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
+    private var savedAudioMode: Int = AudioManager.MODE_NORMAL
 
     fun updatePositions(maxDist: Double, self: Vec3Yaw, peers: Map<Int, PeerPos>) {
         maxDistance = maxDist
@@ -51,15 +62,20 @@ class SpatialAudioEngine(
 
     fun enqueueRemote(frame: ServerAudioFrame) {
         if (deafened || !running.get()) return
-        val q = speakerQueues.getOrPut(frame.speakerId) { LinkedBlockingQueue(12) }
+        val q = speakerQueues.getOrPut(frame.speakerId) { LinkedBlockingQueue(16) }
         while (q.remainingCapacity() == 0) {
-            q.poll() // сброс старых кадров при джиттере
+            q.poll()
         }
         q.offer(frame)
     }
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null) {
+            savedAudioMode = am.mode
+            runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
+        }
         recordThread = Thread(::captureLoop, "OnePEVoice-Record").apply {
             priority = Thread.MAX_PRIORITY
             start()
@@ -79,8 +95,14 @@ class SpatialAudioEngine(
         speakerQueues.clear()
         runCatching { aec?.release() }
         runCatching { ns?.release() }
+        runCatching { agc?.release() }
         aec = null
         ns = null
+        agc = null
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (am != null) {
+            runCatching { am.mode = savedAudioMode }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -113,8 +135,22 @@ class SpatialAudioEngine(
         if (NoiseSuppressor.isAvailable()) {
             ns = runCatching { NoiseSuppressor.create(sessionId)?.apply { enabled = true } }.getOrNull()
         }
+        if (AutomaticGainControl.isAvailable()) {
+            agc = runCatching { AutomaticGainControl.create(sessionId)?.apply { enabled = true } }.getOrNull()
+        }
 
         val frameBuf = ByteArray(VoiceProtocol.FRAME_BYTES)
+        val processed = ByteArray(VoiceProtocol.FRAME_BYTES)
+        val samples = FloatArray(VoiceProtocol.FRAME_SAMPLES)
+
+        // 1-pole high-pass filter (~110 Hz at 48 kHz)
+        var hpPrevX = 0f
+        var hpPrevY = 0f
+        val hpAlpha = 0.985f
+
+        // Adaptive noise floor & smooth gate envelope
+        var noiseFloor = 220.0
+        var gateGain = 0f
         var hangoverFrames = 0
         var lastSpeaking = false
 
@@ -135,12 +171,37 @@ class SpatialAudioEngine(
                         onLocalSpeakingChanged(false)
                     }
                     hangoverFrames = 0
+                    gateGain = 0f
                     continue
                 }
 
-                val rms = computeRms(frameBuf)
-                val active = rms >= VAD_RMS_THRESHOLD || hangoverFrames > 0
-                if (rms >= VAD_RMS_THRESHOLD) {
+                // 1) Decode PCM16 -> float & apply High-Pass Filter (убирает гул и ветер)
+                val inBuf = ByteBuffer.wrap(frameBuf).order(ByteOrder.LITTLE_ENDIAN)
+                var sumSq = 0.0
+                for (i in 0 until VoiceProtocol.FRAME_SAMPLES) {
+                    val x = inBuf.short.toFloat()
+                    val y = hpAlpha * (hpPrevY + x - hpPrevX)
+                    hpPrevX = x
+                    hpPrevY = y
+                    samples[i] = y
+                    sumSq += (y * y).toDouble()
+                }
+                val rms = sqrt(sumSq / VoiceProtocol.FRAME_SAMPLES)
+
+                // 2) Adaptive noise floor tracking (обновляем только на тихих фреймах)
+                val isPlayingRemote = (System.currentTimeMillis() - lastRemotePlayMs) < ECHO_DUCK_WINDOW_MS
+                if (!lastSpeaking && rms < noiseFloor * 1.8) {
+                    noiseFloor = noiseFloor * 0.96 + rms * 0.04
+                    noiseFloor = noiseFloor.coerceIn(120.0, 900.0)
+                }
+
+                // 3) Smart gate threshold + echo-ducking when speaker is active
+                val baseThreshold = maxOf(VAD_BASE_RMS, noiseFloor * 2.5)
+                val threshold = if (isPlayingRemote) baseThreshold * ECHO_DUCK_MULTIPLIER else baseThreshold
+
+                val triggered = rms >= threshold
+                val active = triggered || hangoverFrames > 0
+                if (triggered) {
                     hangoverFrames = VAD_HANGOVER_FRAMES
                 } else if (hangoverFrames > 0) {
                     hangoverFrames--
@@ -150,8 +211,22 @@ class SpatialAudioEngine(
                     lastSpeaking = active
                     onLocalSpeakingChanged(active)
                 }
-                if (active) {
-                    onCapturedFrame(frameBuf.copyOf())
+
+                // 4) Smooth envelope + soft limiter (без щелчков и клиппинга)
+                val targetGain = when {
+                    active && isPlayingRemote -> 0.85f
+                    active -> 1.0f
+                    else -> 0.0f
+                }
+                if (active || gateGain > 0.02f) {
+                    val outBuf = ByteBuffer.wrap(processed).order(ByteOrder.LITTLE_ENDIAN)
+                    val step = if (targetGain > gateGain) 0.35f else 0.12f
+                    for (i in 0 until VoiceProtocol.FRAME_SAMPLES) {
+                        gateGain += (targetGain - gateGain) * step
+                        val s = softLimit(samples[i] * gateGain)
+                        outBuf.putShort(s.toInt().coerceIn(-32767, 32767).toShort())
+                    }
+                    onCapturedFrame(processed.copyOf())
                 }
             }
         } finally {
@@ -162,7 +237,7 @@ class SpatialAudioEngine(
     }
 
     private fun playbackLoop() {
-        val stereoFrameBytes = VoiceProtocol.FRAME_SAMPLES * 2 * 2 // L+R PCM16
+        val stereoFrameBytes = VoiceProtocol.FRAME_SAMPLES * 2 * 2
         val minBuf = AudioTrack.getMinBufferSize(
             VoiceProtocol.SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
@@ -238,6 +313,7 @@ class SpatialAudioEngine(
                 }
 
                 if (hasAny) {
+                    lastRemotePlayMs = System.currentTimeMillis()
                     outBuf.clear()
                     for (i in 0 until VoiceProtocol.FRAME_SAMPLES) {
                         val l = (mixL[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
@@ -266,7 +342,8 @@ class SpatialAudioEngine(
         maxDist: Double,
         whisper: Boolean,
     ): Pair<Float, Float> {
-        if (peer == null) return 0f to 0f
+        // Если пакет позиций ещё не успел прийти — не глушим в ноль
+        if (peer == null) return 0.75f to 0.75f
         val dx = peer.x - self.x
         val dy = peer.y - self.y
         val dz = peer.z - self.z
@@ -274,11 +351,9 @@ class SpatialAudioEngine(
         val effectiveMax = if (whisper) maxDist * 0.25 else maxDist
         if (dist >= effectiveMax) return 0f to 0f
 
-        // Плавное затухание как в Simple Voice Chat
         val linear = (1.0 - dist / effectiveMax).coerceIn(0.0, 1.0)
-        val attenuation = (linear * linear).toFloat()
+        val attenuation = linear.pow(1.4).toFloat()
 
-        // Панорама L/R относительно угла поворота головы (Minecraft yaw)
         val yawRad = Math.toRadians(self.yaw)
         val rightX = -cos(yawRad)
         val rightZ = -sin(yawRad)
@@ -288,25 +363,25 @@ class SpatialAudioEngine(
         } else {
             0f
         }
-        val gainL = attenuation * ((1f - pan) * 0.5f + 0.5f).coerceIn(0.25f, 1f)
-        val gainR = attenuation * ((1f + pan) * 0.5f + 0.5f).coerceIn(0.25f, 1f)
+        val gainL = attenuation * ((1f - pan) * 0.5f + 0.5f).coerceIn(0.35f, 1f)
+        val gainR = attenuation * ((1f + pan) * 0.5f + 0.5f).coerceIn(0.35f, 1f)
         return gainL to gainR
     }
 
-    private fun computeRms(pcm: ByteArray): Double {
-        val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
-        val count = pcm.size / 2
-        if (count == 0) return 0.0
-        var sum = 0.0
-        for (i in 0 until count) {
-            val s = buf.short.toDouble()
-            sum += s * s
-        }
-        return sqrt(sum / count)
+    private fun softLimit(x: Float): Float {
+        val threshold = 24000f
+        val ax = abs(x)
+        if (ax <= threshold) return x
+        val sign = if (x >= 0f) 1f else -1f
+        val over = (ax - threshold) / (32767f - threshold)
+        val compressed = threshold + (32767f - threshold) * (over / (1f + over))
+        return sign * compressed
     }
 
     companion object {
-        private const val VAD_RMS_THRESHOLD = 420.0
-        private const val VAD_HANGOVER_FRAMES = 10 // ~200 мс после конца речи
+        private const val VAD_BASE_RMS = 520.0
+        private const val VAD_HANGOVER_FRAMES = 12 // ~240 мс после конца речи
+        private const val ECHO_DUCK_WINDOW_MS = 160L
+        private const val ECHO_DUCK_MULTIPLIER = 2.0
     }
 }
