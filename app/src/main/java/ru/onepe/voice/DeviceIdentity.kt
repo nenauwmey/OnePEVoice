@@ -14,6 +14,7 @@ data class DeviceIdentity(
 ) {
     fun toHelloJson(): JSONObject = JSONObject()
         .put("type", "hello")
+        .put("clientVersion", 2)
         .put("installId", installId)
         .put("manufacturer", manufacturer)
         .put("model", model)

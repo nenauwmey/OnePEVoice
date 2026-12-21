@@ -490,6 +490,11 @@ class VoiceClient:
                 self.state.self_z = float(self_obj.get("z", 0.0))
                 self.state.self_yaw = float(self_obj.get("yaw", 0.0))
                 self.state.peers = peers_map
+        elif t == "muted":
+            rem = str(msg.get("remaining", ""))
+            reason = str(msg.get("reason", ""))
+            extra = f" ({rem})" if rem else ""
+            print(f"\n[Мут войса]{extra}: {reason}")
         elif t == "error":
             print(f"\n[Сервер] {msg.get('message', 'ошибка')}")
 
@@ -512,6 +517,7 @@ class VoiceClient:
                         self.state.connected = True
                     hello = {
                         "type": "hello",
+                        "clientVersion": 2,
                         "installId": self.state.install_id,
                         "manufacturer": "Windows",
                         "model": f"Windows {platform.release()}",
