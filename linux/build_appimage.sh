@@ -6,24 +6,49 @@ OUT_DIR="${1:-$ROOT/dist-appimage}"
 APPDIR="$OUT_DIR/AppDir"
 
 rm -rf "$OUT_DIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 
 python3 -m pip install --upgrade pip pyinstaller -r "$ROOT/windows/requirements.txt"
 
-# Locate libportaudio for bundling inside the AppImage
-PORTAUDIO_LIB="$(python3 - << 'PY'
-import ctypes.util, os
-p = ctypes.util.find_library("portaudio")
-print(p or "")
-PY
-)"
-ADD_BIN=()
-if [ -n "$PORTAUDIO_LIB" ]; then
-  REAL_PA="$(ldconfig -p | awk '/libportaudio\.so\.2/{print $NF; exit}')"
-  if [ -n "$REAL_PA" ] && [ -f "$REAL_PA" ]; then
-    ADD_BIN+=(--add-binary "$REAL_PA:.")
-  fi
+# Locate real libportaudio.so.2 (and symlink dependencies) to bundle inside the AppImage
+REAL_PA="$(ldconfig -p | awk '/libportaudio\.so\.2/{print $NF; exit}')"
+if [ -z "$REAL_PA" ] || [ ! -f "$REAL_PA" ]; then
+  echo "ERROR: libportaudio.so.2 not found on build host!" >&2
+  exit 1
 fi
+cp -L "$REAL_PA" "$APPDIR/usr/lib/libportaudio.so.2"
+ln -sf libportaudio.so.2 "$APPDIR/usr/lib/libportaudio.so"
+
+# Runtime hook so sounddevice's ctypes.util.find_library("portaudio") finds the bundled libportaudio.so.2
+# even on systems where PortAudio is not installed system-wide.
+HOOK="$OUT_DIR/rthook_portaudio.py"
+cat > "$HOOK" << 'PY'
+import ctypes.util
+import os
+import sys
+
+_orig_find_library = ctypes.util.find_library
+
+def _find_library_with_bundled_portaudio(name):
+    if name and "portaudio" in name.lower():
+        bases = []
+        if hasattr(sys, "_MEIPASS"):
+            bases.append(sys._MEIPASS)
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        bases.extend([
+            exe_dir,
+            os.path.join(exe_dir, "..", "lib"),
+            os.path.join(exe_dir, "_internal"),
+        ])
+        for base in bases:
+            for fname in ("libportaudio.so.2", "libportaudio.so"):
+                candidate = os.path.abspath(os.path.join(base, fname))
+                if os.path.isfile(candidate):
+                    return candidate
+    return _orig_find_library(name)
+
+ctypes.util.find_library = _find_library_with_bundled_portaudio
+PY
 
 pyinstaller --noconfirm --clean \
   --onedir \
@@ -31,9 +56,10 @@ pyinstaller --noconfirm --clean \
   --distpath "$OUT_DIR/pyinst-dist" \
   --workpath "$OUT_DIR/pyinst-build" \
   --specpath "$OUT_DIR" \
+  --runtime-hook "$HOOK" \
   --collect-all sounddevice \
   --collect-all _sounddevice_data \
-  "${ADD_BIN[@]}" \
+  --add-binary "$REAL_PA:." \
   "$ROOT/windows/onepe_voice.py"
 
 cp -a "$OUT_DIR/pyinst-dist/onepe-voice/." "$APPDIR/usr/bin/"
@@ -45,7 +71,7 @@ cp "$ROOT/linux/onepe-voice.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/
 cat > "$APPDIR/AppRun" << 'EOF'
 #!/usr/bin/env bash
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/bin:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/bin/_internal:$HERE/usr/bin:${LD_LIBRARY_PATH:-}"
 exec "$HERE/usr/bin/onepe-voice" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
