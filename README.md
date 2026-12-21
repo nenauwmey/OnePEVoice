@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="OnePE Voice" width="680">
+  <img src="docs/banner.jpg" alt="OnePE Voice" width="860">
 </p>
 
 <p align="center">
