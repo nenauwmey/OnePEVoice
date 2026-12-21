@@ -63,6 +63,16 @@ pyinstaller --noconfirm --clean \
   "$ROOT/windows/onepe_voice.py"
 
 cp -a "$OUT_DIR/pyinst-dist/onepe-voice/." "$APPDIR/usr/bin/"
+
+# Strip system audio/IPC libs so the AppImage uses the host ALSA/PulseAudio/PipeWire stack
+# and stays compatible across glibc versions.
+rm -f "$APPDIR/usr/bin/_internal/libasound.so"* \
+      "$APPDIR/usr/bin/_internal/libpulse"*.so* \
+      "$APPDIR/usr/bin/_internal/libjack"*.so* \
+      "$APPDIR/usr/bin/_internal/libpipewire"*.so* \
+      "$APPDIR/usr/bin/_internal/libdbus"*.so* \
+      "$APPDIR/usr/bin/_internal/libsystemd"*.so*
+
 cp "$ROOT/linux/onepe-voice.desktop" "$APPDIR/onepe-voice.desktop"
 cp "$ROOT/linux/onepe-voice.desktop" "$APPDIR/usr/share/applications/onepe-voice.desktop"
 cp "$ROOT/linux/onepe-voice.svg" "$APPDIR/onepe-voice.svg"
