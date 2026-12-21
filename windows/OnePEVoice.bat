@@ -39,10 +39,10 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set "VENV_PY=.venv\Scripts\python.exe"
-set "REQ_STAMP=.venv\.deps_ok"
+set "REQ_STAMP=.venv\.deps_v2_ok"
 
 if not exist "%REQ_STAMP%" (
-    echo [OnePE Voice] Устанавливаю зависимости (websockets, sounddevice, numpy)...
+    echo [OnePE Voice] Устанавливаю зависимости (GUI, звук, бинды)...
     "%VENV_PY%" -m pip install --disable-pip-version-check --quiet -r requirements.txt
     if errorlevel 1 (
         echo [OnePE Voice] Ошибка установки зависимостей. Проверь интернет и попробуй снова.
@@ -52,7 +52,7 @@ if not exist "%REQ_STAMP%" (
     echo ok>"%REQ_STAMP%"
 )
 
-"%VENV_PY%" onepe_voice.py %*
+"%VENV_PY%" onepe_gui.py %*
 set "EXIT_CODE=%errorlevel%"
 if not "%EXIT_CODE%"=="0" (
     echo.

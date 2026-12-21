@@ -39,7 +39,7 @@ jobs:
         run: cp app/build/outputs/apk/debug/app-debug.apk OnePEVoice.apk
 
       - name: Package Windows client
-        run: (cd windows && zip -r ../OnePEVoice-Windows.zip OnePEVoice.bat onepe_voice.py requirements.txt README.md)
+        run: (cd windows && zip -r ../OnePEVoice-Windows.zip OnePEVoice.bat onepe_gui.py onepe_voice.py requirements.txt README.md)
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -69,7 +69,7 @@ jobs:
       - name: Install PortAudio & AppImage tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libportaudio2 libportaudiocpp0 portaudio19-dev libfuse2 file
+          sudo apt-get install -y --no-install-recommends libportaudio2 libportaudiocpp0 portaudio19-dev libfuse2 file libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libfontconfig1 libdbus-1-3
 
       - name: Build Linux AppImage
         run: |

@@ -52,15 +52,19 @@ PY
 
 pyinstaller --noconfirm --clean \
   --onedir \
+  --windowed \
   --name onepe-voice \
   --distpath "$OUT_DIR/pyinst-dist" \
   --workpath "$OUT_DIR/pyinst-build" \
   --specpath "$OUT_DIR" \
   --runtime-hook "$HOOK" \
+  --paths "$ROOT/windows" \
   --collect-all sounddevice \
   --collect-all _sounddevice_data \
+  --hidden-import pynput.keyboard._xorg \
+  --hidden-import pynput.mouse._xorg \
   --add-binary "$REAL_PA:." \
-  "$ROOT/windows/onepe_voice.py"
+  "$ROOT/windows/onepe_gui.py"
 
 cp -a "$OUT_DIR/pyinst-dist/onepe-voice/." "$APPDIR/usr/bin/"
 
@@ -83,6 +87,7 @@ cp "$ROOT/linux/onepe-voice.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/
 cat > "$APPDIR/AppRun" << 'EOF'
 #!/usr/bin/env bash
 HERE="$(dirname "$(readlink -f "$0")")"
+# Also check Qt/XCB runtime deps
 export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/bin/_internal:$HERE/usr/bin:${LD_LIBRARY_PATH:-}"
 exec "$HERE/usr/bin/onepe-voice" "$@"
 EOF

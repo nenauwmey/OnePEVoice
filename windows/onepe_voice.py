@@ -112,6 +112,11 @@ class ClientState:
     deafened: bool = False
     muted_before_deafen: bool = False
     whisper: bool = False
+    ptt_mode: bool = False
+    ptt_held: bool = False
+    mic_level: float = 0.0
+    mute_notice: str = ""
+    mute_notice_until: float = 0.0
 
     self_x: float = 0.0
     self_y: float = 0.0
@@ -335,9 +340,10 @@ def print_groups(st: ClientState) -> None:
 
 
 class VoiceClient:
-    def __init__(self, state: ClientState, cfg: dict[str, Any]) -> None:
+    def __init__(self, state: ClientState, cfg: dict[str, Any], on_event: Optional[Any] = None) -> None:
         self.state = state
         self.cfg = cfg
+        self.on_event = on_event
         self.mixer = SpeakerMixer(state)
         self.dsp = MicDsp()
         self.tx_queue: queue.Queue[bytes] = queue.Queue(maxsize=40)
@@ -347,6 +353,57 @@ class VoiceClient:
         self.in_stream: Optional[sd.InputStream] = None
         self.out_stream: Optional[sd.OutputStream] = None
         self.pending_password_group: Optional[GroupInfo] = None
+
+    def _emit(self, kind: str, payload: Any = None) -> None:
+        if self.on_event is not None:
+            try:
+                self.on_event(kind, payload)
+            except Exception:
+                pass
+
+    def toggle_mute(self) -> None:
+        with self.state.lock:
+            self.state.muted = not self.state.muted
+        self.send_state()
+        self._emit("state", None)
+
+    def toggle_deafen(self) -> None:
+        with self.state.lock:
+            if not self.state.deafened:
+                self.state.muted_before_deafen = self.state.muted
+                self.state.deafened = True
+                self.state.muted = True
+            else:
+                self.state.deafened = False
+                self.state.muted = self.state.muted_before_deafen
+        self.send_state()
+        self._emit("state", None)
+
+    def toggle_whisper(self) -> None:
+        with self.state.lock:
+            self.state.whisper = not self.state.whisper
+        self._emit("state", None)
+
+    def set_ptt_held(self, held: bool) -> None:
+        with self.state.lock:
+            self.state.ptt_held = held
+        self._emit("state", None)
+
+    def refresh_groups(self) -> None:
+        self.send_json_threadsafe({"type": "group_list"})
+
+    def join_group(self, group_id: str, password: str = "") -> None:
+        self.send_json_threadsafe({"type": "group_join", "groupId": group_id, "password": password})
+
+    def create_group(self, name: str, password: str = "") -> None:
+        self.send_json_threadsafe({"type": "group_create", "name": name[:24], "password": password})
+
+    def leave_group(self) -> None:
+        self.send_json_threadsafe({"type": "group_leave"})
+
+    def select_player(self, name: str) -> None:
+        self.state.auto_name = name
+        self.send_json_threadsafe({"type": "select_player", "name": name})
 
     def send_json_threadsafe(self, payload: dict[str, Any]) -> None:
         if self.loop is not None and self.ctrl_queue is not None:
@@ -361,16 +418,21 @@ class VoiceClient:
     def _on_audio_in(self, indata: np.ndarray, frames: int, _time_info: Any, status: Any) -> None:
         if self.stop_event.is_set() or frames != FRAME_SAMPLES:
             return
+        mono = indata[:, 0]
+        raw_rms = float(np.sqrt(np.mean(mono.astype(np.float32) ** 2) + 1e-6))
+        level = min(1.0, raw_rms / 6000.0)
         with self.state.lock:
+            self.state.mic_level = self.state.mic_level * 0.55 + level * 0.45
             if not self.state.connected or not self.state.matched_name:
                 return
             if self.state.muted or self.state.deafened:
+                return
+            if self.state.ptt_mode and not self.state.ptt_held:
                 return
             gain = self.state.mic_gain
             whisper = self.state.whisper
             remote_active = (time.monotonic() * 1000.0 - self.state.last_remote_audio_ms) < 260.0
 
-        mono = indata[:, 0]
         processed = self.dsp.process(mono, gain=gain, remote_active=remote_active)
         if processed is None:
             return
@@ -442,6 +504,7 @@ class VoiceClient:
                 self.state.candidates = []
             print(f"\n[Подключён] {self.state.matched_name} ({self.state.matched_platform}) | {msg.get('device', '')}")
             self.send_state()
+            self._emit("matched", None)
         elif t == "unmatched":
             reason = str(msg.get("reason", ""))
             cands = [str(x) for x in msg.get("candidates", [])]
@@ -454,6 +517,7 @@ class VoiceClient:
                 print("Введи: p <ник>")
             elif reason == "player_not_found":
                 print("\n[Ожидание] Зайди на onepe.fun — привяжу автоматически по IP.")
+            self._emit("unmatched", cands)
         elif t == "groups":
             items = [
                 GroupInfo(
@@ -467,6 +531,7 @@ class VoiceClient:
             with self.state.lock:
                 self.state.groups = items
                 self.state.active_group_id = str(msg.get("activeGroupId", ""))
+            self._emit("groups", None)
         elif t == "positions":
             self_obj = msg.get("self") or {}
             peers_map: dict[int, PeerInfo] = {}
@@ -490,13 +555,21 @@ class VoiceClient:
                 self.state.self_z = float(self_obj.get("z", 0.0))
                 self.state.self_yaw = float(self_obj.get("yaw", 0.0))
                 self.state.peers = peers_map
+            self._emit("positions", None)
         elif t == "muted":
             rem = str(msg.get("remaining", ""))
             reason = str(msg.get("reason", ""))
             extra = f" ({rem})" if rem else ""
-            print(f"\n[Мут войса]{extra}: {reason}")
+            text = f"Мут войса{extra}: {reason}"
+            with self.state.lock:
+                self.state.mute_notice = text
+                self.state.mute_notice_until = time.monotonic() + 7.0
+            print(f"\n[{text}]")
+            self._emit("muted", text)
         elif t == "error":
-            print(f"\n[Сервер] {msg.get('message', 'ошибка')}")
+            err = str(msg.get("message", "ошибка"))
+            print(f"\n[Сервер] {err}")
+            self._emit("error", err)
 
     async def _ws_loop(self) -> None:
         self.loop = asyncio.get_running_loop()
