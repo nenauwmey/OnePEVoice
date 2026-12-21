@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  Голосовой чат для игроков сервера <strong>OnePE</strong> с Bedrock и MCPE 1.1.5.
+  Голосовой чат для игроков сервера <strong>OnePE</strong> с Bedrock и MCPE 1.1.5 (Android и Windows 10/11).
 </p>
 
 ## Возможности
@@ -28,9 +28,15 @@
 
 ## Как начать
 
-1. Скачай свежий APK в разделе [Releases](https://github.com/nenauwmey/OnePEVoice/releases/latest) и установи.
+### Android
+1. Скачай свежий `OnePEVoice.apk` в разделе [Releases](https://github.com/nenauwmey/OnePEVoice/releases/latest) и установи.
 2. Дай доступ к микрофону и разреши показ поверх других окон.
 3. Зайди на сервер OnePE и нажми **Запустить плашку**.
+
+### Windows 10/11
+1. Скачай `OnePEVoice-Windows.zip` в разделе [Releases](https://github.com/nenauwmey/OnePEVoice/releases/latest) и распакуй.
+2. Дважды кликни **`OnePEVoice.bat`** — окружение и зависимости установятся автоматически.
+3. Подробности и команды: [`windows/README.md`](windows/README.md).
 
 ---
 

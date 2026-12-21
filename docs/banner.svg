@@ -22,9 +22,11 @@
   <g transform="translate(182, 158)" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600">
     <rect x="0" y="0" width="84" height="26" rx="6" fill="#0b1220" stroke="#22c55e" stroke-width="1"/>
     <text x="42" y="17" text-anchor="middle" fill="#4ade80">Android</text>
-    <rect x="96" y="0" width="120" height="26" rx="6" fill="#0b1220" stroke="#f97316" stroke-width="1"/>
-    <text x="156" y="17" text-anchor="middle" fill="#fb923c">Bedrock &amp; 1.1.5</text>
-    <rect x="228" y="0" width="90" height="26" rx="6" fill="#0b1220" stroke="#38bdf8" stroke-width="1"/>
-    <text x="273" y="17" text-anchor="middle" fill="#38bdf8">Группы</text>
+    <rect x="96" y="0" width="122" height="26" rx="6" fill="#0b1220" stroke="#60a5fa" stroke-width="1"/>
+    <text x="157" y="17" text-anchor="middle" fill="#93c5fd">Windows 10/11</text>
+    <rect x="230" y="0" width="120" height="26" rx="6" fill="#0b1220" stroke="#f97316" stroke-width="1"/>
+    <text x="290" y="17" text-anchor="middle" fill="#fb923c">Bedrock &amp; 1.1.5</text>
+    <rect x="362" y="0" width="90" height="26" rx="6" fill="#0b1220" stroke="#38bdf8" stroke-width="1"/>
+    <text x="407" y="17" text-anchor="middle" fill="#38bdf8">Группы</text>
   </g>
 </svg>

@@ -38,6 +38,9 @@ jobs:
       - name: Copy APK
         run: cp app/build/outputs/apk/debug/app-debug.apk OnePEVoice.apk
 
+      - name: Package Windows client
+        run: (cd windows && zip -r ../OnePEVoice-Windows.zip OnePEVoice.bat onepe_voice.py requirements.txt README.md)
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -45,9 +48,18 @@ jobs:
           path: OnePEVoice.apk
           if-no-files-found: error
 
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnePEVoice-Windows
+          path: OnePEVoice-Windows.zip
+          if-no-files-found: error
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: OnePEVoice.apk
+          files: |
+            OnePEVoice.apk
+            OnePEVoice-Windows.zip
           generate_release_notes: true
