@@ -71,7 +71,9 @@ rm -f "$APPDIR/usr/bin/_internal/libasound.so"* \
       "$APPDIR/usr/bin/_internal/libjack"*.so* \
       "$APPDIR/usr/bin/_internal/libpipewire"*.so* \
       "$APPDIR/usr/bin/_internal/libdbus"*.so* \
-      "$APPDIR/usr/bin/_internal/libsystemd"*.so*
+      "$APPDIR/usr/bin/_internal/libsystemd"*.so* \
+      "$APPDIR/usr/bin/_internal/libstdc++.so"* \
+      "$APPDIR/usr/bin/_internal/libgcc_s.so"*
 
 cp "$ROOT/linux/onepe-voice.desktop" "$APPDIR/onepe-voice.desktop"
 cp "$ROOT/linux/onepe-voice.desktop" "$APPDIR/usr/share/applications/onepe-voice.desktop"
