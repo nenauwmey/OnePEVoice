@@ -515,13 +515,14 @@ class VoiceClient:
                     backoff = 1.0
                     with self.state.lock:
                         self.state.connected = True
+                    os_name = platform.system() or "PC"
                     hello = {
                         "type": "hello",
                         "clientVersion": 2,
                         "installId": self.state.install_id,
-                        "manufacturer": "Windows",
-                        "model": f"Windows {platform.release()}",
-                        "device": platform.node() or "PC",
+                        "manufacturer": os_name,
+                        "model": f"{os_name} {platform.release()}",
+                        "device": platform.node() or os_name,
                     }
                     await ws.send(json.dumps(hello))
                     if self.state.auto_name:

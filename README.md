@@ -38,6 +38,13 @@
 2. Дважды кликни **`OnePEVoice.bat`** — окружение и зависимости установятся автоматически.
 3. Подробности и команды: [`windows/README.md`](windows/README.md).
 
+### Linux (`.AppImage`)
+1. Скачай `OnePEVoice-x86_64.AppImage` в разделе [Releases](https://github.com/nenauwmey/OnePEVoice/releases/latest).
+2. Дай права на запуск и открой в терминале:
+   ```bash
+   chmod +x OnePEVoice-x86_64.AppImage && ./OnePEVoice-x86_64.AppImage
+   ```
+
 ---
 
 Канал сервера: [t.me/onepeoff](https://t.me/onepeoff)

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OnePE Voice
+Comment=Voice chat client for OnePE Minecraft server
+Exec=onepe-voice
+Icon=onepe-voice
+Terminal=true
+Categories=AudioVideo;Network;Game;

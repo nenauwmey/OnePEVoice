@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build OnePE Voice
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-android-and-windows:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -55,11 +55,50 @@ jobs:
           path: OnePEVoice-Windows.zip
           if-no-files-found: error
 
+  build-linux-appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PortAudio & AppImage tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libportaudio2 libportaudiocpp0 portaudio19-dev libfuse2 file
+
+      - name: Build Linux AppImage
+        run: |
+          chmod +x linux/build_appimage.sh
+          ./linux/build_appimage.sh
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnePEVoice-Linux-AppImage
+          path: OnePEVoice-x86_64.AppImage
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-android-and-windows, build-linux-appimage]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            OnePEVoice.apk
-            OnePEVoice-Windows.zip
+            release-assets/OnePEVoice.apk
+            release-assets/OnePEVoice-Windows.zip
+            release-assets/OnePEVoice-x86_64.AppImage
           generate_release_notes: true
