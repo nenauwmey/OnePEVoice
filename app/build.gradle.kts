@@ -11,12 +11,28 @@ android {
         applicationId = "ru.onepe.voice"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.0.8"
+        versionCode = 10
+        versionName = "1.0.9"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("ONEPE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("ONEPE_STORE_PASS")
+                keyAlias = System.getenv("ONEPE_KEY_ALIAS")
+                keyPassword = System.getenv("ONEPE_KEY_PASS")
+            }
+        }
     }
 
     buildTypes {
         release {
+            val ksPath = System.getenv("ONEPE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

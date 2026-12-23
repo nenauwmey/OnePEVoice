@@ -32,11 +32,19 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Signed Release APK
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          ONEPE_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          ONEPE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          ONEPE_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        run: |
+          echo "$SIGNING_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/onepe-release.jks"
+          export ONEPE_KEYSTORE_PATH="$RUNNER_TEMP/onepe-release.jks"
+          gradle assembleRelease --no-daemon
 
       - name: Copy APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk OnePEVoice.apk
+        run: cp app/build/outputs/apk/release/app-release.apk OnePEVoice.apk
 
       - name: Package Windows client
         run: (cd windows && zip -r ../OnePEVoice-Windows.zip OnePEVoice.bat onepe_gui.py onepe_voice.py requirements.txt README.md)
