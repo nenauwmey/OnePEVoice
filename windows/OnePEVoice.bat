@@ -5,6 +5,15 @@ title OnePE Voice (Windows 10/11)
 
 cd /d "%~dp0"
 
+if exist "OnePEVoice.exe" (
+    start "" "%~dp0OnePEVoice.exe" %*
+    exit /b 0
+)
+if exist "dist\OnePEVoice.exe" (
+    start "" "%~dp0dist\OnePEVoice.exe" %*
+    exit /b 0
+)
+
 set "PY_CMD="
 where py >nul 2>nul && py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3,9) else 1)" >nul 2>nul && set "PY_CMD=py -3"
 if not defined PY_CMD (
@@ -39,7 +48,8 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set "VENV_PY=.venv\Scripts\python.exe"
-set "REQ_STAMP=.venv\.deps_v2_ok"
+set "VENV_PYW=.venv\Scripts\pythonw.exe"
+set "REQ_STAMP=.venv\.deps_v3_ok"
 
 if not exist "%REQ_STAMP%" (
     echo [OnePE Voice] Устанавливаю зависимости (GUI, звук, бинды)...
@@ -52,11 +62,9 @@ if not exist "%REQ_STAMP%" (
     echo ok>"%REQ_STAMP%"
 )
 
-"%VENV_PY%" onepe_gui.py %*
-set "EXIT_CODE=%errorlevel%"
-if not "%EXIT_CODE%"=="0" (
-    echo.
-    echo [OnePE Voice] Клиент завершился с кодом %EXIT_CODE%.
-    pause
+if exist "%VENV_PYW%" (
+    start "" "%VENV_PYW%" onepe_gui.py %*
+    exit /b 0
 )
-exit /b %EXIT_CODE%
+start "" "%VENV_PY%" onepe_gui.py %*
+exit /b 0

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import math
 import os
@@ -81,6 +82,22 @@ class PeerInfo:
     y: float
     z: float
     group: bool
+    uuid: str = ""
+    speaking: bool = False
+
+
+@dataclass
+class RosterPlayer:
+    uuid: str
+    id: int
+    name: str
+    speaking: bool
+    in_voice: bool
+    mic_muted: bool
+    deafened: bool
+    server_muted: bool
+    muted_by_me: bool
+    group: bool
 
 
 @dataclass
@@ -124,6 +141,9 @@ class ClientState:
     self_yaw: float = 0.0
     max_distance: float = 48.0
     peers: dict[int, PeerInfo] = field(default_factory=dict)
+    roster: list[RosterPlayer] = field(default_factory=list)
+    heads: dict[str, bytes] = field(default_factory=dict)
+    muted_uuids: set[str] = field(default_factory=set)
 
     last_remote_audio_ms: float = 0.0
     last_local_speak_ms: float = 0.0
@@ -211,6 +231,8 @@ class SpeakerMixer:
     def _compute_gains(self, speaker_id: int) -> tuple[float, float]:
         with self.state.lock:
             peer = self.state.peers.get(speaker_id)
+            if peer is not None and peer.uuid and peer.uuid in self.state.muted_uuids:
+                return 0.0, 0.0
             sx, sy, sz = self.state.self_x, self.state.self_y, self.state.self_z
             yaw_deg = self.state.self_yaw
             max_dist = max(8.0, self.state.max_distance)
@@ -405,6 +427,24 @@ class VoiceClient:
         self.state.auto_name = name
         self.send_json_threadsafe({"type": "select_player", "name": name})
 
+    def set_player_muted(self, target_uuid: str, muted: bool) -> None:
+        if not target_uuid:
+            return
+        with self.state.lock:
+            if muted:
+                self.state.muted_uuids.add(target_uuid)
+            else:
+                self.state.muted_uuids.discard(target_uuid)
+            self.cfg["muted_players"] = sorted(self.state.muted_uuids)
+        save_config(self.cfg)
+        self.send_json_threadsafe({"type": "mute_player", "uuid": target_uuid, "muted": bool(muted)})
+        self._emit("roster", None)
+
+    def sync_muted_players(self) -> None:
+        with self.state.lock:
+            uuids = sorted(self.state.muted_uuids)
+        self.send_json_threadsafe({"type": "sync_muted_players", "uuids": uuids})
+
     def send_json_threadsafe(self, payload: dict[str, Any]) -> None:
         if self.loop is not None and self.ctrl_queue is not None:
             self.loop.call_soon_threadsafe(self.ctrl_queue.put_nowait, payload)
@@ -504,6 +544,7 @@ class VoiceClient:
                 self.state.candidates = []
             print(f"\n[Подключён] {self.state.matched_name} ({self.state.matched_platform}) | {msg.get('device', '')}")
             self.send_state()
+            self.sync_muted_players()
             self._emit("matched", None)
         elif t == "unmatched":
             reason = str(msg.get("reason", ""))
@@ -545,6 +586,37 @@ class VoiceClient:
                         y=float(po.get("y", 0.0)),
                         z=float(po.get("z", 0.0)),
                         group=bool(po.get("group", False)),
+                        uuid=str(po.get("uuid", "")),
+                        speaking=bool(po.get("speaking", False)),
+                    )
+                except Exception:
+                    continue
+            roster_list: list[RosterPlayer] = []
+            new_heads: dict[str, bytes] = {}
+            for ro in msg.get("roster", []):
+                try:
+                    ruuid = str(ro.get("uuid", ""))
+                    if not ruuid:
+                        continue
+                    hb64 = ro.get("head")
+                    if isinstance(hb64, str) and hb64:
+                        try:
+                            new_heads[ruuid] = base64.b64decode(hb64)
+                        except Exception:
+                            pass
+                    roster_list.append(
+                        RosterPlayer(
+                            uuid=ruuid,
+                            id=int(ro.get("id", 0)),
+                            name=str(ro.get("name", "")),
+                            speaking=bool(ro.get("speaking", False)),
+                            in_voice=bool(ro.get("inVoice", False)),
+                            mic_muted=bool(ro.get("micMuted", False)),
+                            deafened=bool(ro.get("deafened", False)),
+                            server_muted=bool(ro.get("serverMuted", False)),
+                            muted_by_me=bool(ro.get("mutedByMe", False)),
+                            group=bool(ro.get("group", False)),
+                        )
                     )
                 except Exception:
                     continue
@@ -555,6 +627,9 @@ class VoiceClient:
                 self.state.self_z = float(self_obj.get("z", 0.0))
                 self.state.self_yaw = float(self_obj.get("yaw", 0.0))
                 self.state.peers = peers_map
+                self.state.roster = roster_list
+                if new_heads:
+                    self.state.heads.update(new_heads)
             self._emit("positions", None)
         elif t == "muted":
             rem = str(msg.get("remaining", ""))
@@ -581,7 +656,7 @@ class VoiceClient:
                 print(f"[Сеть] Подключение к {self.state.url} ...")
                 async with websockets.connect(
                     self.state.url,
-                    max_size=65536,
+                    max_size=262144,
                     ping_interval=15,
                     ping_timeout=15,
                 ) as ws:

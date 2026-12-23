@@ -11,7 +11,7 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$
 python3 -m pip install --upgrade pip pyinstaller -r "$ROOT/windows/requirements.txt"
 
 # Locate real libportaudio.so.2 (and symlink dependencies) to bundle inside the AppImage
-REAL_PA="$(ldconfig -p | awk '/libportaudio\.so\.2/{print $NF; exit}')"
+REAL_PA="${LIBPORTAUDIO_PATH:-$(ldconfig -p | awk '/libportaudio\.so\.2/{print $NF; exit}')}"
 if [ -z "$REAL_PA" ] || [ ! -f "$REAL_PA" ]; then
   echo "ERROR: libportaudio.so.2 not found on build host!" >&2
   exit 1
