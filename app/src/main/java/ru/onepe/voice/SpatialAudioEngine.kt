@@ -44,6 +44,7 @@ class SpatialAudioEngine(
     @Volatile private var selfPos: Vec3Yaw = Vec3Yaw(0.0, 0.0, 0.0, 0.0)
     @Volatile private var lastRemotePlayMs: Long = 0L
     private val peerPositions = ConcurrentHashMap<Int, PeerPos>()
+    private val speakerVolumes = ConcurrentHashMap<Int, Float>()
     private val speakerQueues = ConcurrentHashMap<Int, LinkedBlockingQueue<ServerAudioFrame>>()
     private val speakerPrimed = ConcurrentHashMap<Int, Boolean>()
 
@@ -59,6 +60,11 @@ class SpatialAudioEngine(
         selfPos = self
         peerPositions.clear()
         peerPositions.putAll(peers)
+    }
+
+    fun updateSpeakerVolumes(volumes: Map<Int, Float>) {
+        speakerVolumes.clear()
+        speakerVolumes.putAll(volumes)
     }
 
     fun enqueueRemote(frame: ServerAudioFrame) {
@@ -312,11 +318,14 @@ class SpatialAudioEngine(
                         continue
                     }
 
-                    val (gainL, gainR) = if (frame.isGroup) {
+                    val userVol = (speakerVolumes[speakerId] ?: 1.0f).coerceIn(0f, 2f)
+                    val (rawL, rawR) = if (frame.isGroup) {
                         1f to 1f
                     } else {
                         computeSpatialGain(self, peerPositions[speakerId], maxDist, frame.isWhisper)
                     }
+                    val gainL = rawL * userVol
+                    val gainR = rawR * userVol
                     if (gainL <= 0.001f && gainR <= 0.001f) continue
 
                     val inBuf = ByteBuffer.wrap(frame.pcm).order(ByteOrder.LITTLE_ENDIAN)

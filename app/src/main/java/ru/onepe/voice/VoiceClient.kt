@@ -1,5 +1,7 @@
 package ru.onepe.voice
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -9,11 +11,14 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class VoiceClient(
+    private val prefs: VoicePrefs,
     private val identity: DeviceIdentity,
     private val audioEngine: SpatialAudioEngine,
     private val listener: Listener,
@@ -23,8 +28,13 @@ class VoiceClient(
         fun onMatched(event: ServerEvent.Matched)
         fun onUnmatched(event: ServerEvent.Unmatched)
         fun onGroups(event: ServerEvent.Groups)
+        fun onRoster(players: List<RosterPlayer>, heads: Map<String, Bitmap>)
         fun onError(message: String)
     }
+
+    private val headCache = ConcurrentHashMap<String, Bitmap>()
+    @Volatile var lastRoster: List<RosterPlayer> = emptyList()
+        private set
 
     enum class Status { DISCONNECTED, CONNECTING, MATCHED, UNMATCHED, ERROR }
 
@@ -94,6 +104,46 @@ class VoiceClient(
         sendJson(JSONObject().put("type", "select_player").put("name", name))
     }
 
+    fun setPlayerMuted(uuid: String, muted: Boolean) {
+        if (uuid.isBlank()) return
+        val next = prefs.mutedPlayers.toMutableSet()
+        if (muted) next.add(uuid) else next.remove(uuid)
+        prefs.mutedPlayers = next
+        sendJson(
+            JSONObject()
+                .put("type", "mute_player")
+                .put("uuid", uuid)
+                .put("muted", muted),
+        )
+        val updated = lastRoster.map {
+            if (it.uuid == uuid) it.copy(mutedByMe = muted) else it
+        }
+        lastRoster = updated
+        mainHandler.post { listener.onRoster(updated, headCache) }
+    }
+
+    fun syncMutedPlayers() {
+        val arr = JSONArray()
+        for (u in prefs.mutedPlayers) arr.put(u)
+        sendJson(JSONObject().put("type", "sync_muted_players").put("uuids", arr))
+    }
+
+    fun setPlayerVolume(uuid: String, volume: Float) {
+        if (uuid.isBlank()) return
+        prefs.setPlayerVolume(uuid, volume)
+        applyVolumesToEngine(lastRoster)
+    }
+
+    private fun applyVolumesToEngine(roster: List<RosterPlayer>) {
+        val volMap = HashMap<Int, Float>(roster.size)
+        for (p in roster) {
+            if (p.id >= 0) {
+                volMap[p.id] = prefs.getPlayerVolume(p.uuid)
+            }
+        }
+        audioEngine.updateSpeakerVolumes(volMap)
+    }
+
     fun sendAudioFrame(pcm: ByteArray) {
         val socket = ws ?: return
         val packet = VoiceProtocol.encodeClientAudio(pcm)
@@ -131,6 +181,7 @@ class VoiceClient(
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     when (val ev = VoiceProtocol.parseServerEvent(text)) {
                         is ServerEvent.Matched -> {
+                            syncMutedPlayers()
                             mainHandler.post {
                                 listener.onMatched(ev)
                                 listener.onStatus(Status.MATCHED, "${ev.name} · ${ev.platform}")
@@ -149,6 +200,24 @@ class VoiceClient(
                         }
                         is ServerEvent.Positions -> {
                             audioEngine.updatePositions(ev.maxDistance, ev.self, ev.peers)
+                            val localMuted = prefs.mutedPlayers
+                            val enriched = ev.roster.map { player ->
+                                if (player.headPng != null) {
+                                    runCatching {
+                                        BitmapFactory.decodeByteArray(player.headPng, 0, player.headPng.size)
+                                    }.getOrNull()?.let { bmp ->
+                                        headCache[player.uuid] = bmp
+                                    }
+                                }
+                                if (player.mutedByMe || localMuted.contains(player.uuid)) {
+                                    player.copy(mutedByMe = player.mutedByMe || localMuted.contains(player.uuid))
+                                } else {
+                                    player
+                                }
+                            }
+                            lastRoster = enriched
+                            applyVolumesToEngine(enriched)
+                            mainHandler.post { listener.onRoster(enriched, headCache) }
                         }
                         is ServerEvent.Groups -> {
                             mainHandler.post { listener.onGroups(ev) }

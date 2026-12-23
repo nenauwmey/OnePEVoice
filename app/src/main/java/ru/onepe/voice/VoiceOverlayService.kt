@@ -7,21 +7,28 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.dynamicanimation.animation.SpringAnimation
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 
 class VoiceOverlayService : Service(), VoiceClient.Listener {
@@ -44,10 +51,16 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     private var activeGroupName: String? = null
     private var matchedLabel: String = "Ожидание входа..."
     private var lastGroups: List<GroupInfo> = emptyList()
+    private var lastRoster: List<RosterPlayer> = emptyList()
+    private var lastHeads: Map<String, Bitmap> = emptyMap()
+    private var overlayPlayersTab = false
     private var isSpeaking = false
     private var mutedBeforeDeafen = false
     private var pendingPasswordGroupId: String? = null
     private var pendingPasswordGroupName: String? = null
+    private var pillAnimX: SpringAnimation? = null
+    private var pillAnimY: SpringAnimation? = null
+    private var isRemovingPanel = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,7 +84,8 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
             deafened = prefs.deafened
         }
 
-        voiceClient = VoiceClient(DeviceIdentity.collect(prefs), audioEngine, this)
+        voiceClient = VoiceClient(prefs, DeviceIdentity.collect(prefs), audioEngine, this)
+        activeInstance = WeakReference(this)
         isRunning = true
         showPill()
         audioEngine.start()
@@ -89,7 +103,12 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
 
     override fun onDestroy() {
         isRunning = false
-        removeGroupPanel()
+        activeInstance = null
+        liveRoster = emptyList()
+        liveHeads = emptyMap()
+        pillAnimX?.cancel()
+        pillAnimY?.cancel()
+        removeGroupPanel(immediate = true)
         pillView?.let { runCatching { windowManager.removeView(it) } }
         pillView = null
         voiceClient.disconnect()
@@ -124,6 +143,10 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         btnMic = view.findViewById(R.id.btnMic)
         btnDeafen = view.findViewById(R.id.btnDeafen)
         btnGroup = view.findViewById(R.id.btnGroup)
+
+        btnMic?.let { FluidMotion.attachPressSpring(it, 0.90f) }
+        btnDeafen?.let { FluidMotion.attachPressSpring(it, 0.90f) }
+        btnGroup?.let { FluidMotion.attachPressSpring(it, 0.90f) }
 
         btnMic?.setOnClickListener {
             if (audioEngine.deafened) {
@@ -171,31 +194,69 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         var startX = 0
         var startY = 0
         var dragged = false
+        var tracker: VelocityTracker? = null
 
-        dragHandle.setOnTouchListener { _, ev ->
-            when (ev.action) {
+        dragHandle.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    pillAnimX?.cancel()
+                    pillAnimY?.cancel()
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain()?.apply { addMovement(ev) }
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     downX = ev.rawX
                     downY = ev.rawY
                     startX = params.x
                     startY = params.y
                     dragged = false
+                    FluidMotion.springPillScale(view, true)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(ev)
                     val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (abs(dx) > 4 || abs(dy) > 4) dragged = true
+                    if (abs(dx) > 6 || abs(dy) > 6) dragged = true
                     params.x = startX + dx
                     params.y = startY + dy
-                    windowManager.updateViewLayout(view, params)
+                    runCatching { windowManager.updateViewLayout(view, params) }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (dragged) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    FluidMotion.springPillScale(view, false)
+                    tracker?.addMovement(ev)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vx = tracker?.xVelocity ?: 0f
+                    val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle()
+                    tracker = null
+
+                    val dm = resources.displayMetrics
+                    val margin = (dm.density * 14).toInt()
+                    val pillW = view.width.coerceAtLeast((dm.density * 160).toInt())
+                    val pillH = view.height.coerceAtLeast((dm.density * 48).toInt())
+                    val maxX = (dm.widthPixels - pillW - margin).coerceAtLeast(margin)
+                    val minY = (dm.density * 28).toInt()
+                    val maxY = (dm.heightPixels - pillH - margin).coerceAtLeast(minY)
+
+                    val projectedX = params.x + FluidMotion.project(vx, 0.994f)
+                    val projectedY = (params.y + FluidMotion.project(vy, 0.994f)).toInt().coerceIn(minY, maxY)
+                    val targetX = if (projectedX + pillW / 2f < dm.widthPixels / 2f) margin else maxX
+
+                    val (ax, ay) = FluidMotion.springWindowTo(
+                        windowManager = windowManager,
+                        view = view,
+                        params = params,
+                        targetX = targetX,
+                        targetY = projectedY,
+                        velX = vx,
+                        velY = vy,
+                    ) {
                         prefs.overlayX = params.x
                         prefs.overlayY = params.y
                     }
+                    pillAnimX = ax
+                    pillAnimY = ay
                     true
                 }
                 else -> false
@@ -206,6 +267,7 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         pillView = view
         pillParams = params
         windowManager.addView(view, params)
+        FluidMotion.materializeIn(view, fromOffsetY = -16f, fromScale = 0.88f)
     }
 
     @SuppressLint("InflateParams")
@@ -230,17 +292,57 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
             y = (pillParams?.y ?: 180) + (resources.displayMetrics.density * 56).toInt()
         }
 
-        view.findViewById<View>(R.id.btnCloseGroups).setOnClickListener { removeGroupPanel() }
-        view.findViewById<View>(R.id.btnLeaveGroup).setOnClickListener {
+        val btnClose = view.findViewById<View>(R.id.btnCloseGroups)
+        FluidMotion.attachPressSpring(btnClose, 0.90f)
+        btnClose.setOnClickListener { removeGroupPanel() }
+
+        val btnLeave = view.findViewById<View>(R.id.btnLeaveGroup)
+        FluidMotion.attachPressSpring(btnLeave, 0.96f)
+        btnLeave.setOnClickListener {
             voiceClient.leaveGroup()
             activeGroupId = null
             activeGroupName = null
             refreshButtons()
             renderGroupList()
         }
+
+        val tabGroups = view.findViewById<TextView>(R.id.tabOverlayGroups)
+        val tabPlayers = view.findViewById<TextView>(R.id.tabOverlayPlayers)
+        val boxGroups = view.findViewById<View>(R.id.containerOverlayGroups)
+        val boxPlayers = view.findViewById<View>(R.id.containerOverlayPlayers)
+
+        fun applyOverlayTab(showPlayers: Boolean) {
+            overlayPlayersTab = showPlayers
+            if (showPlayers) {
+                tabGroups.background = null
+                tabGroups.setTextColor(Color.parseColor("#98A2B3"))
+                tabPlayers.setBackgroundResource(R.drawable.bg_liquid_segment_thumb)
+                tabPlayers.setTextColor(Color.parseColor("#F5F7FA"))
+                boxGroups.visibility = View.GONE
+                boxPlayers.visibility = View.VISIBLE
+                FluidMotion.materializeIn(boxPlayers, fromOffsetY = 12f, fromScale = 0.98f)
+                renderOverlayPlayers()
+            } else {
+                tabPlayers.background = null
+                tabPlayers.setTextColor(Color.parseColor("#98A2B3"))
+                tabGroups.setBackgroundResource(R.drawable.bg_liquid_segment_thumb)
+                tabGroups.setTextColor(Color.parseColor("#F5F7FA"))
+                boxPlayers.visibility = View.GONE
+                boxGroups.visibility = View.VISIBLE
+                FluidMotion.materializeIn(boxGroups, fromOffsetY = 12f, fromScale = 0.98f)
+                renderGroupList()
+            }
+        }
+
+        FluidMotion.attachPressSpring(tabGroups, 0.96f)
+        FluidMotion.attachPressSpring(tabPlayers, 0.96f)
+        tabGroups.setOnClickListener { applyOverlayTab(false) }
+        tabPlayers.setOnClickListener { applyOverlayTab(true) }
+
         val etName = view.findViewById<EditText>(R.id.etGroupName)
         val etPass = view.findViewById<EditText>(R.id.etGroupPassword)
         val btnCreate = view.findViewById<android.widget.Button>(R.id.btnCreateGroup)
+        FluidMotion.attachPressSpring(btnCreate, 0.96f)
         btnCreate.setOnClickListener {
             val pendingId = pendingPasswordGroupId
             if (pendingId != null) {
@@ -269,18 +371,42 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
             etPass.setText("")
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                params.blurBehindRadius = 24
+            }
+        }
+
         groupPanel = view
         groupParams = params
+        isRemovingPanel = false
         windowManager.addView(view, params)
-        renderGroupList()
+        FluidMotion.materializeIn(view, fromOffsetY = -16f, fromScale = 0.92f)
+        applyOverlayTab(overlayPlayersTab)
     }
 
-    private fun removeGroupPanel() {
+    private fun removeGroupPanel(immediate: Boolean = false) {
         pendingPasswordGroupId = null
         pendingPasswordGroupName = null
-        groupPanel?.let { runCatching { windowManager.removeView(it) } }
-        groupPanel = null
-        groupParams = null
+        val panel = groupPanel ?: return
+        if (immediate) {
+            runCatching { windowManager.removeView(panel) }
+            groupPanel = null
+            groupParams = null
+            isRemovingPanel = false
+            return
+        }
+        if (isRemovingPanel) return
+        isRemovingPanel = true
+        FluidMotion.materializeOut(panel, toOffsetY = -14f, toScale = 0.92f) {
+            runCatching { windowManager.removeView(panel) }
+            if (groupPanel === panel) {
+                groupPanel = null
+                groupParams = null
+            }
+            isRemovingPanel = false
+        }
     }
 
     private fun renderGroupList() {
@@ -352,11 +478,13 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         if (audioEngine.muted) {
             mic.setImageResource(R.drawable.ic_mic_off)
             mic.setBackgroundResource(R.drawable.bg_circle_red)
+            FluidMotion.springPillScale(mic, false)
         } else {
             mic.setImageResource(R.drawable.ic_mic_on)
             mic.setBackgroundResource(
                 if (isSpeaking) R.drawable.bg_circle_green else R.drawable.bg_circle_neutral,
             )
+            FluidMotion.springPillScale(mic, isSpeaking)
         }
 
         if (audioEngine.deafened) {
@@ -407,6 +535,50 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
         renderGroupList()
     }
 
+    override fun onRoster(players: List<RosterPlayer>, heads: Map<String, Bitmap>) {
+        lastRoster = players
+        lastHeads = heads
+        liveRoster = players
+        liveHeads = heads
+        onLiveRosterChanged?.invoke()
+        if (overlayPlayersTab) {
+            renderOverlayPlayers()
+        }
+    }
+
+    private fun renderOverlayPlayers() {
+        val panel = groupPanel ?: return
+        val container = panel.findViewById<LinearLayout>(R.id.layoutOverlayPlayers) ?: return
+        container.removeAllViews()
+        if (lastRoster.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "Нет игроков в войс-чате"
+                setTextColor(Color.parseColor("#98A2B3"))
+                textSize = 12f
+                setPadding(8, 16, 8, 16)
+            }
+            container.addView(empty)
+            return
+        }
+        val inflater = LayoutInflater.from(this)
+        for (player in lastRoster) {
+            val row = inflater.inflate(R.layout.item_player, container, false)
+            bindPlayerRow(
+                row = row,
+                player = player,
+                head = lastHeads[player.uuid],
+                volume = prefs.getPlayerVolume(player.uuid),
+                onToggleMute = { targetUuid, nextMute ->
+                    voiceClient.setPlayerMuted(targetUuid, nextMute)
+                },
+                onVolumeChange = { targetUuid, vol ->
+                    voiceClient.setPlayerVolume(targetUuid, vol)
+                },
+            )
+            container.addView(row)
+        }
+    }
+
     override fun onError(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -455,6 +627,94 @@ class VoiceOverlayService : Service(), VoiceClient.Listener {
     companion object {
         @Volatile
         var isRunning: Boolean = false
+        @Volatile
+        var liveRoster: List<RosterPlayer> = emptyList()
+        @Volatile
+        var liveHeads: Map<String, Bitmap> = emptyMap()
+        @Volatile
+        var onLiveRosterChanged: (() -> Unit)? = null
+        private var activeInstance: WeakReference<VoiceOverlayService>? = null
+
+        fun setPlayerMuted(uuid: String, muted: Boolean) {
+            activeInstance?.get()?.voiceClient?.setPlayerMuted(uuid, muted)
+        }
+
+        fun setPlayerVolume(uuid: String, volume: Float) {
+            activeInstance?.get()?.voiceClient?.setPlayerVolume(uuid, volume)
+        }
+
+        fun bindPlayerRow(
+            row: View,
+            player: RosterPlayer,
+            head: Bitmap?,
+            volume: Float,
+            onToggleMute: (String, Boolean) -> Unit,
+            onVolumeChange: (String, Float) -> Unit,
+        ) {
+            val ring = row.findViewById<View>(R.id.frameHeadRing)
+            val ivHead = row.findViewById<ImageView>(R.id.ivPlayerHead)
+            val tvName = row.findViewById<TextView>(R.id.tvPlayerName)
+            val tvStatus = row.findViewById<TextView>(R.id.tvPlayerStatus)
+            val btnMute = row.findViewById<ImageButton>(R.id.btnMutePlayer)
+            val seekVol = row.findViewById<SeekBar>(R.id.seekPlayerVolume)
+            val tvVol = row.findViewById<TextView>(R.id.tvPlayerVolume)
+
+            tvName.text = player.name.ifBlank { "Игрок" }
+
+            if (head != null) {
+                ivHead.setImageBitmap(head)
+            } else {
+                ivHead.setImageResource(R.mipmap.ic_launcher_round)
+            }
+
+            ring.setBackgroundResource(
+                when {
+                    player.mutedByMe || player.serverMuted -> R.drawable.bg_circle_red
+                    player.speaking -> R.drawable.bg_circle_green
+                    else -> R.drawable.bg_circle_neutral
+                },
+            )
+
+            val (statusText, statusColor) = when {
+                player.mutedByMe -> "Замучен вами" to "#FF453A"
+                player.serverMuted -> "Мут на сервере" to "#FF453A"
+                player.deafened -> "Звук выключен" to "#FF9F0A"
+                player.micMuted -> "Микрофон выкл." to "#98A2B3"
+                player.speaking -> "Говорит сейчас" to "#30D158"
+                player.inVoice -> "В голосовом чате" to "#64D2FF"
+                else -> "В игре" to "#667085"
+            }
+            tvStatus.text = statusText
+            tvStatus.setTextColor(Color.parseColor(statusColor))
+
+            if (player.mutedByMe) {
+                btnMute.setImageResource(R.drawable.ic_sound_off)
+                btnMute.setBackgroundResource(R.drawable.bg_circle_red)
+            } else {
+                btnMute.setImageResource(R.drawable.ic_sound_on)
+                btnMute.setBackgroundResource(R.drawable.bg_circle_neutral)
+            }
+            FluidMotion.attachPressSpring(btnMute, 0.88f)
+            btnMute.setOnClickListener {
+                onToggleMute(player.uuid, !player.mutedByMe)
+            }
+
+            val pct = (volume.coerceIn(0f, 2f) * 100f).toInt()
+            seekVol.setOnSeekBarChangeListener(null)
+            seekVol.progress = pct
+            tvVol.text = "${pct}%"
+            seekVol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    tvVol.text = "${progress}%"
+                    if (fromUser) {
+                        onVolumeChange(player.uuid, progress / 100f)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+
         private const val CHANNEL_ID = "onepe_voice_channel"
         private const val NOTIF_ID = 1042
         const val ACTION_STOP = "ru.onepe.voice.STOP"

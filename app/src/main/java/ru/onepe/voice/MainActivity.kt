@@ -14,6 +14,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import ru.onepe.voice.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
@@ -21,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: VoicePrefs
     private var waitingOverlayReturn = false
     private var restrictedHintExpanded = false
+    private var showingPlayersTab = false
+    private var segmentThumbAnim: SpringAnimation? = null
 
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -36,12 +44,41 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.scrollMain) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
 
         prefs = VoicePrefs(this)
         binding.tvVersionBadge.text = "v${BuildConfig.VERSION_NAME}"
         binding.tvDeviceInfo.text = DeviceIdentity.collect(prefs).displaySummary()
+
+        FluidMotion.attachPressSpring(binding.btnStart, 0.96f)
+        FluidMotion.attachPressSpring(binding.btnStop, 0.96f)
+        FluidMotion.attachPressSpring(binding.rowMic, 0.98f)
+        FluidMotion.attachPressSpring(binding.rowOverlay, 0.98f)
+        FluidMotion.attachPressSpring(binding.rowNotif, 0.98f)
+        FluidMotion.attachPressSpring(binding.btnOpenAppInfo, 0.96f)
+        FluidMotion.attachPressSpring(binding.tabMainControl, 0.97f)
+        FluidMotion.attachPressSpring(binding.tabMainPlayers, 0.97f)
+
+        binding.segmentContainer.post {
+            val w = (binding.segmentContainer.width - binding.segmentContainer.paddingStart - binding.segmentContainer.paddingEnd) / 2
+            if (w > 0) {
+                binding.viewMainSegmentThumb.layoutParams = binding.viewMainSegmentThumb.layoutParams.apply {
+                    width = w
+                }
+            }
+            applyMainTab(showingPlayersTab, animate = false)
+        }
+        binding.tabMainControl.setOnClickListener { applyMainTab(false, animate = true) }
+        binding.tabMainPlayers.setOnClickListener { applyMainTab(true, animate = true) }
+
+        FluidMotion.materializeIn(binding.cardHeader, fromOffsetY = 18f, fromScale = 0.96f)
 
         binding.rowMic.setOnClickListener {
             if (!hasMicPermission()) {
@@ -127,7 +164,75 @@ class MainActivity : AppCompatActivity() {
                 restrictedHintExpanded = true
             }
         }
+        VoiceOverlayService.onLiveRosterChanged = {
+            runOnUiThread { renderMainPlayers() }
+        }
         refreshUi()
+        renderMainPlayers()
+    }
+
+    override fun onPause() {
+        VoiceOverlayService.onLiveRosterChanged = null
+        super.onPause()
+    }
+
+    private fun applyMainTab(showPlayers: Boolean, animate: Boolean) {
+        showingPlayersTab = showPlayers
+        val segWidth = (binding.segmentContainer.width - binding.segmentContainer.paddingStart - binding.segmentContainer.paddingEnd) / 2f
+        val targetX = if (showPlayers) segWidth else 0f
+        if (animate && segWidth > 0f) {
+            segmentThumbAnim?.cancel()
+            segmentThumbAnim = SpringAnimation(binding.viewMainSegmentThumb, DynamicAnimation.TRANSLATION_X, targetX).apply {
+                spring = SpringForce(targetX).apply {
+                    dampingRatio = 0.82f
+                    stiffness = 440f
+                }
+                start()
+            }
+        } else {
+            binding.viewMainSegmentThumb.translationX = targetX
+        }
+
+        if (showPlayers) {
+            binding.tabMainControl.setTextColor(Color.parseColor("#98A2B3"))
+            binding.tabMainPlayers.setTextColor(Color.parseColor("#F5F7FA"))
+            binding.layoutTabControl.visibility = View.GONE
+            binding.layoutTabPlayers.visibility = View.VISIBLE
+            if (animate) FluidMotion.materializeIn(binding.layoutTabPlayers, fromOffsetY = 16f, fromScale = 0.97f)
+            renderMainPlayers()
+        } else {
+            binding.tabMainPlayers.setTextColor(Color.parseColor("#98A2B3"))
+            binding.tabMainControl.setTextColor(Color.parseColor("#F5F7FA"))
+            binding.layoutTabPlayers.visibility = View.GONE
+            binding.layoutTabControl.visibility = View.VISIBLE
+            if (animate) FluidMotion.materializeIn(binding.layoutTabControl, fromOffsetY = 16f, fromScale = 0.97f)
+        }
+    }
+
+    private fun renderMainPlayers() {
+        val roster = VoiceOverlayService.liveRoster
+        val heads = VoiceOverlayService.liveHeads
+        binding.tvPlayersCount.text = roster.size.toString()
+        binding.tvPlayersEmpty.visibility = if (roster.isEmpty()) View.VISIBLE else View.GONE
+        binding.layoutMainPlayers.removeAllViews()
+        if (roster.isEmpty()) return
+        for (player in roster) {
+            val row = layoutInflater.inflate(R.layout.item_player, binding.layoutMainPlayers, false)
+            VoiceOverlayService.bindPlayerRow(
+                row = row,
+                player = player,
+                head = heads[player.uuid],
+                volume = prefs.getPlayerVolume(player.uuid),
+                onToggleMute = { uuid, muted ->
+                    VoiceOverlayService.setPlayerMuted(uuid, muted)
+                },
+                onVolumeChange = { uuid, vol ->
+                    prefs.setPlayerVolume(uuid, vol)
+                    VoiceOverlayService.setPlayerVolume(uuid, vol)
+                },
+            )
+            binding.layoutMainPlayers.addView(row)
+        }
     }
 
     private fun openOverlaySettings() {

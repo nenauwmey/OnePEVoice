@@ -1,5 +1,6 @@
 package ru.onepe.voice
 
+import android.util.Base64
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -94,10 +95,42 @@ object VoiceProtocol {
                         }
                     }
                 }
+                val rosterArr = json.optJSONArray("roster")
+                val roster = buildList {
+                    if (rosterArr != null) {
+                        for (i in 0 until rosterArr.length()) {
+                            val r = rosterArr.optJSONObject(i) ?: continue
+                            val ruuid = r.optString("uuid")
+                            if (ruuid.isBlank()) continue
+                            val headB64 = r.optString("head")
+                            val headBytes = if (headB64.isNotBlank()) {
+                                runCatching { Base64.decode(headB64, Base64.DEFAULT) }.getOrNull()
+                            } else {
+                                null
+                            }
+                            add(
+                                RosterPlayer(
+                                    uuid = ruuid,
+                                    id = r.optInt("id", 0),
+                                    name = r.optString("name"),
+                                    speaking = r.optBoolean("speaking", false),
+                                    inVoice = r.optBoolean("inVoice", false),
+                                    micMuted = r.optBoolean("micMuted", false),
+                                    deafened = r.optBoolean("deafened", false),
+                                    serverMuted = r.optBoolean("serverMuted", false),
+                                    mutedByMe = r.optBoolean("mutedByMe", false),
+                                    group = r.optBoolean("group", false),
+                                    headPng = headBytes,
+                                ),
+                            )
+                        }
+                    }
+                }
                 ServerEvent.Positions(
                     maxDistance = json.optDouble("maxDistance", 48.0).coerceAtLeast(1.0),
                     self = selfPos,
                     peers = peers,
+                    roster = roster,
                 )
             }
             "groups" -> {
@@ -158,6 +191,20 @@ data class GroupInfo(
     val members: Int,
 )
 
+data class RosterPlayer(
+    val uuid: String,
+    val id: Int,
+    val name: String,
+    val speaking: Boolean,
+    val inVoice: Boolean,
+    val micMuted: Boolean,
+    val deafened: Boolean,
+    val serverMuted: Boolean,
+    val mutedByMe: Boolean,
+    val group: Boolean,
+    val headPng: ByteArray?,
+)
+
 sealed interface ServerEvent {
     data class Matched(
         val uuid: String,
@@ -177,6 +224,7 @@ sealed interface ServerEvent {
         val maxDistance: Double,
         val self: Vec3Yaw,
         val peers: Map<Int, PeerPos>,
+        val roster: List<RosterPlayer>,
     ) : ServerEvent
 
     data class Groups(

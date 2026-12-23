@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Specular outer rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="#14FFFFFF"
+                android:startColor="#42FFFFFF" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+    <!-- Translucent glass body -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="#CC0D121D"
+                android:startColor="#D8161E2E" />
+            <corners android:radius="21dp" />
+        </shape>
+    </item>
+</layer-list>

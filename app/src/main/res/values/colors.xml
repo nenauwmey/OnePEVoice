@@ -1,14 +1,15 @@
 <resources>
-    <color name="bg_dark">#0D0F14</color>
-    <color name="bg_card">#161A23</color>
-    <color name="bg_card_elevated">#1D222E</color>
-    <color name="border_subtle">#262C3A</color>
-    <color name="accent_amber">#F59E0B</color>
-    <color name="accent_orange">#EA580C</color>
-    <color name="accent_green">#22C55E</color>
-    <color name="accent_blue">#38BDF8</color>
-    <color name="accent_red">#EF4444</color>
-    <color name="text_primary">#F4F6FA</color>
-    <color name="text_secondary">#94A0B8</color>
-    <color name="text_muted">#64708A</color>
+    <color name="bg_dark">#07090E</color>
+    <color name="bg_card">#111723</color>
+    <color name="bg_card_elevated">#1A2233</color>
+    <color name="border_subtle">#1EFFFFFF</color>
+    <color name="accent_amber">#FF9F0A</color>
+    <color name="accent_orange">#FF6B00</color>
+    <color name="accent_green">#30D158</color>
+    <color name="accent_blue">#0A84FF</color>
+    <color name="accent_cyan">#64D2FF</color>
+    <color name="accent_red">#FF453A</color>
+    <color name="text_primary">#F5F7FA</color>
+    <color name="text_secondary">#98A2B3</color>
+    <color name="text_muted">#667085</color>
 </resources>
