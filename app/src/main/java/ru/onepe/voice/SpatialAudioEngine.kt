@@ -11,6 +11,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import org.concentus.OpusDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +48,9 @@ class SpatialAudioEngine(
     private val speakerVolumes = ConcurrentHashMap<Int, Float>()
     private val speakerQueues = ConcurrentHashMap<Int, LinkedBlockingQueue<ServerAudioFrame>>()
     private val speakerPrimed = ConcurrentHashMap<Int, Boolean>()
+    private val speakerDecoders = ConcurrentHashMap<Int, OpusDecoder>()
+    private val speakerUnderruns = ConcurrentHashMap<Int, Int>()
+    private val speakerLastFlags = ConcurrentHashMap<Int, Pair<Boolean, Boolean>>()
 
     private var recordThread: Thread? = null
     private var playThread: Thread? = null
@@ -69,7 +73,7 @@ class SpatialAudioEngine(
 
     fun enqueueRemote(frame: ServerAudioFrame) {
         if (deafened || !running.get()) return
-        val q = speakerQueues.getOrPut(frame.speakerId) { LinkedBlockingQueue(20) }
+        val q = speakerQueues.getOrPut(frame.speakerId) { LinkedBlockingQueue(MAX_QUEUE_FRAMES) }
         while (q.remainingCapacity() == 0) {
             q.poll()
         }
@@ -108,6 +112,9 @@ class SpatialAudioEngine(
         playThread = null
         speakerQueues.clear()
         speakerPrimed.clear()
+        speakerDecoders.clear()
+        speakerUnderruns.clear()
+        speakerLastFlags.clear()
         runCatching { aec?.release() }
         runCatching { ns?.release() }
         aec = null
@@ -283,6 +290,7 @@ class SpatialAudioEngine(
 
         val mixL = FloatArray(VoiceProtocol.FRAME_SAMPLES)
         val mixR = FloatArray(VoiceProtocol.FRAME_SAMPLES)
+        val decodeBuf = ShortArray(VoiceProtocol.FRAME_SAMPLES)
         val outBytes = ByteArray(stereoFrameBytes)
         val silenceBytes = ByteArray(stereoFrameBytes)
         val outBuf = ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -309,29 +317,71 @@ class SpatialAudioEngine(
                     if (!primed) {
                         if (queue.size < JITTER_PREROLL_FRAMES) continue
                         speakerPrimed[speakerId] = true
+                        speakerUnderruns[speakerId] = 0
                     }
 
                     val frame = queue.poll()
+                    val isGroup: Boolean
+                    val isWhisper: Boolean
+                    val sampleCount: Int
+
                     if (frame == null) {
-                        speakerPrimed.remove(speakerId)
-                        if (queue.isEmpty()) it.remove()
-                        continue
+                        val decoder = speakerDecoders[speakerId]
+                        val misses = (speakerUnderruns[speakerId] ?: 0) + 1
+                        if (decoder != null && misses <= MAX_CONSECUTIVE_PLC) {
+                            speakerUnderruns[speakerId] = misses
+                            val flags = speakerLastFlags[speakerId] ?: (false to false)
+                            isGroup = flags.first
+                            isWhisper = flags.second
+                            sampleCount = runCatching {
+                                decoder.decode(null, 0, 0, decodeBuf, 0, VoiceProtocol.FRAME_SAMPLES, false)
+                            }.getOrDefault(0)
+                            if (sampleCount <= 0) continue
+                        } else {
+                            speakerPrimed.remove(speakerId)
+                            speakerUnderruns.remove(speakerId)
+                            speakerLastFlags.remove(speakerId)
+                            speakerDecoders.remove(speakerId)
+                            if (queue.isEmpty()) it.remove()
+                            continue
+                        }
+                    } else {
+                        speakerUnderruns[speakerId] = 0
+                        isGroup = frame.isGroup
+                        isWhisper = frame.isWhisper
+                        speakerLastFlags[speakerId] = isGroup to isWhisper
+
+                        val opus = frame.opus
+                        if (opus != null) {
+                            val decoder = speakerDecoders.getOrPut(speakerId) {
+                                OpusDecoder(VoiceProtocol.SAMPLE_RATE, 1)
+                            }
+                            sampleCount = runCatching {
+                                decoder.decode(opus, 0, opus.size, decodeBuf, 0, VoiceProtocol.FRAME_SAMPLES, false)
+                            }.getOrDefault(0)
+                            if (sampleCount <= 0) continue
+                        } else {
+                            val inBuf = ByteBuffer.wrap(frame.pcm).order(ByteOrder.LITTLE_ENDIAN)
+                            sampleCount = minOf(VoiceProtocol.FRAME_SAMPLES, frame.pcm.size / 2)
+                            for (i in 0 until sampleCount) {
+                                decodeBuf[i] = inBuf.short
+                            }
+                        }
                     }
 
                     val userVol = (speakerVolumes[speakerId] ?: 1.0f).coerceIn(0f, 2f)
-                    val (rawL, rawR) = if (frame.isGroup) {
+                    val (rawL, rawR) = if (isGroup) {
                         1f to 1f
                     } else {
-                        computeSpatialGain(self, peerPositions[speakerId], maxDist, frame.isWhisper)
+                        computeSpatialGain(self, peerPositions[speakerId], maxDist, isWhisper)
                     }
                     val gainL = rawL * userVol
                     val gainR = rawR * userVol
                     if (gainL <= 0.001f && gainR <= 0.001f) continue
 
-                    val inBuf = ByteBuffer.wrap(frame.pcm).order(ByteOrder.LITTLE_ENDIAN)
-                    val samples = minOf(VoiceProtocol.FRAME_SAMPLES, frame.pcm.size / 2)
-                    for (i in 0 until samples) {
-                        val s = inBuf.short.toFloat() / 32768f
+                    val n = minOf(VoiceProtocol.FRAME_SAMPLES, sampleCount)
+                    for (i in 0 until n) {
+                        val s = decodeBuf[i].toFloat() / 32768f
                         mixL[i] += s * gainL
                         mixR[i] += s * gainR
                     }
@@ -405,6 +455,8 @@ class SpatialAudioEngine(
         private const val VAD_HANGOVER_FRAMES = 10 // ~200 мс
         private const val ECHO_DUCK_WINDOW_MS = 180L
         private const val ECHO_DUCK_MULTIPLIER = 2.8
-        private const val JITTER_PREROLL_FRAMES = 2 // 40 мс pre-roll
+        private const val JITTER_PREROLL_FRAMES = 3 // 60 мс pre-roll
+        private const val MAX_QUEUE_FRAMES = 15 // 300 мс макс. буфер
+        private const val MAX_CONSECUTIVE_PLC = 3 // до 60 мс скрытия потерь Opus PLC
     }
 }

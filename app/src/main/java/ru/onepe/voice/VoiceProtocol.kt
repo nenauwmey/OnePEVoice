@@ -12,6 +12,7 @@ object VoiceProtocol {
 
     const val BIN_CLIENT_AUDIO: Byte = 0x01
     const val BIN_SERVER_AUDIO: Byte = 0x02
+    const val BIN_SERVER_OPUS: Byte = 0x03
 
     const val FLAG_GROUP: Int = 0x01
     const val FLAG_WHISPER: Int = 0x02
@@ -26,20 +27,43 @@ object VoiceProtocol {
     }
 
     fun decodeServerAudio(bytes: ByteArray): ServerAudioFrame? {
-        if (bytes.size < 6 + 2 || bytes[0] != BIN_SERVER_AUDIO) return null
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        buf.get() // type
-        val speakerId = buf.int
-        val flags = buf.get().toInt() and 0xFF
-        val pcmLen = minOf(bytes.size - 6, FRAME_BYTES)
-        val pcm = ByteArray(pcmLen)
-        buf.get(pcm)
-        return ServerAudioFrame(
-            speakerId = speakerId,
-            isGroup = (flags and FLAG_GROUP) != 0,
-            isWhisper = (flags and FLAG_WHISPER) != 0,
-            pcm = pcm,
-        )
+        if (bytes.isEmpty()) return null
+        return when (bytes[0]) {
+            BIN_SERVER_OPUS -> {
+                if (bytes.size < 8 + 1) return null
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                buf.get() // type
+                val speakerId = buf.int
+                val flags = buf.get().toInt() and 0xFF
+                val seq = buf.short.toInt() and 0xFFFF
+                val opus = ByteArray(bytes.size - 8)
+                buf.get(opus)
+                ServerAudioFrame(
+                    speakerId = speakerId,
+                    isGroup = (flags and FLAG_GROUP) != 0,
+                    isWhisper = (flags and FLAG_WHISPER) != 0,
+                    seq = seq,
+                    opus = opus,
+                )
+            }
+            BIN_SERVER_AUDIO -> {
+                if (bytes.size < 6 + 2) return null
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                buf.get() // type
+                val speakerId = buf.int
+                val flags = buf.get().toInt() and 0xFF
+                val pcmLen = minOf(bytes.size - 6, FRAME_BYTES)
+                val pcm = ByteArray(pcmLen)
+                buf.get(pcm)
+                ServerAudioFrame(
+                    speakerId = speakerId,
+                    isGroup = (flags and FLAG_GROUP) != 0,
+                    isWhisper = (flags and FLAG_WHISPER) != 0,
+                    pcm = pcm,
+                )
+            }
+            else -> null
+        }
     }
 
     fun parseServerEvent(text: String): ServerEvent? {
@@ -165,8 +189,14 @@ data class ServerAudioFrame(
     val speakerId: Int,
     val isGroup: Boolean,
     val isWhisper: Boolean,
-    val pcm: ByteArray,
-)
+    val pcm: ByteArray = EMPTY_BYTES,
+    val seq: Int = -1,
+    val opus: ByteArray? = null,
+) {
+    companion object {
+        private val EMPTY_BYTES = ByteArray(0)
+    }
+}
 
 data class Vec3Yaw(
     val x: Double,
